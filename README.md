@@ -41,6 +41,35 @@ The **Credit Karma Data Extractor** exports transaction history, net worth histo
    - Click **Export Selected Data**.
    - Watch the progress indicator and wait for your CSV files!
 
+## Updating
+
+The popup says when a newer release is out (it asks GitHub at most once a day,
+and marks the icon **new**). Run `git pull` in the extension's folder, or
+download the release over it, then open the popup and choose **Reload
+extension**. Chrome cannot download updates for an unpacked extension.
+
+## Sync from BudgetLens
+
+BudgetLens can ask the extension for new data, so there is no file to export.
+The **Sync** button needs a BudgetLens release newer than 1.1.0; until then,
+keep exporting a file from the popup.
+
+1. Reload the extension in `chrome://extensions`, then reload BudgetLens.
+2. In BudgetLens, open **Imports** and choose **Sync**. The dates are filled in from your newest transaction. If Credit Karma has signed you out, its tab opens: sign in within four minutes and the sync continues on its own. After that it times out: sign in, then choose **Sync** again. Review the preview before importing.
+
+Only `budgetlens.cbangera.com`, local development addresses and addresses you
+add yourself can ask. Local and `http:` addresses also need you to confirm each
+sync.
+
+In the extension popup, **Advanced** has:
+
+- **BudgetLens sync**: on by default. Turn it off to refuse every request.
+- **Self-hosted BudgetLens address**: add your own copy's address, accept
+  Chrome's permission prompt, then reload that tab. You are trusting the whole
+  origin (scheme, host and port): any page on it can ask for your data, whatever
+  path you typed. Do not add a host you share with other people's pages. Chrome
+  loads the bridge on every port of the host, but only that port is answered.
+
 ## Analyze Your Data
 
 Once you have your CSVs, you can use them with:
@@ -50,6 +79,9 @@ Once you have your CSVs, you can use them with:
 3. Any spreadsheet software (Excel, Google Sheets, Numbers).
 
 ## Changelog
+
+### Version 2.3 (December 2026)
+- BudgetLens can request new data directly, without a file export.
 
 ### Version 2.2 (July 2026)
 - Added a one-file, versioned BudgetLens JSON bundle containing transactions and all supported wealth data.

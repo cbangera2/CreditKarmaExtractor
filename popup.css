@@ -411,3 +411,21 @@ footer {
 .footer-meta p {
   margin: 0;
 }
+
+.self-hosted { display: grid; gap: 6px; margin: 10px 0; }
+.self-hosted small { color: var(--text-secondary); }
+.self-hosted p:empty, .self-hosted ul:empty { display: none; }
+.self-hosted p, .self-hosted ul { margin: 0; padding: 0; list-style: none; }
+.self-hosted li, .origin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.self-hosted li span { overflow-wrap: anywhere; }
+.origin-row input, .pill-btn-plain {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 6px 8px;
+}
+.origin-row input { flex: 1; min-width: 0; }
+.pill-btn-plain { cursor: pointer; }
+
+.update-banner:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-color: var(--primary); }

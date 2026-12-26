@@ -30,8 +30,19 @@ test('every local file referenced by the manifest exists', () => {
     }
 });
 
-test('content scripts are limited to Credit Karma pages', () => {
-    for (const contentScript of manifest.content_scripts) {
-        assert.deepEqual(contentScript.matches, ['*://www.creditkarma.com/*']);
-    }
+test('the scraper runs on Credit Karma and only the bridge runs on BudgetLens', () => {
+    assert.deepEqual(manifest.content_scripts, [
+        { matches: ['*://www.creditkarma.com/*'], js: ['content.js'] },
+        {
+            matches: [
+                'https://budgetlens.cbangera.com/*',
+                'http://localhost/*',
+                'http://127.0.0.1/*'
+            ],
+            js: ['bridge.js']
+        }
+    ]);
+    assert.deepEqual(manifest.host_permissions, ['*://www.creditkarma.com/*']);
+    // Other sites are granted one at a time, from the popup.
+    assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://*/*']);
 });

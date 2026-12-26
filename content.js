@@ -525,7 +525,7 @@ function shouldExportCurrentWealth(csvTypes) {
  * So the paginated transactionsHub endpoint is the primary source for the
  * entire date range. GetTransactionsList is only a fallback if hub fails.
  */
-async function fetchTransactionsViaAPI(startDate, endDate, onProgress, signal) {
+async function fetchTransactionsViaAPI(startDate, endDate, onProgress, signal, { strict = false } = {}) {
     console.log('[API] Fetching via transactionsHub (respects user re-categorizations)...');
 
     const endDateTime = new Date(endDate);
@@ -547,13 +547,16 @@ async function fetchTransactionsViaAPI(startDate, endDate, onProgress, signal) {
     const fallbackReason = hubResult.completed ? 'returned no data' : 'did not complete pagination';
     console.warn(`[API] Hub endpoint ${fallbackReason} — falling back to GetTransactionsList (categories may be stale)`);
     if (onProgress) onProgress('Hub endpoint incomplete, using fallback...');
-    return (await fetchRecentTransactions(startDate, endDate, onProgress, signal)) || [];
+    // With no scroll fallback to follow, a strict caller needs to hear about
+    // failure. An empty hub answer that completed is still a real answer.
+    const throwOnError = strict && !hubResult.completed;
+    return (await fetchRecentTransactions(startDate, endDate, onProgress, signal, throwOnError)) || [];
 }
 
 /**
  * Fetch recent transactions using GetTransactionsList 
  */
-async function fetchRecentTransactions(startDate, endDate, onProgress, signal) {
+async function fetchRecentTransactions(startDate, endDate, onProgress, signal, throwOnError = false) {
     console.log('[API] Starting API-based transaction fetch (Recent)');
 
     const headers = await getAuthHeaders();
@@ -569,6 +572,19 @@ async function fetchRecentTransactions(startDate, endDate, onProgress, signal) {
     if (onProgress) {
         onProgress('Fetching all recent transactions...');
     }
+
+    // A strict caller cannot take an unrecognised answer for an empty range.
+    const parse = data => {
+        const prime = data.data?.prime;
+        const found = [
+            prime?.transactionsHub?.transactionPage?.transactions,
+            prime?.transactionList?.transactions,
+            prime?.transactionList,
+            data.data?.transactions
+        ].some(Array.isArray);
+        if (throwOnError && !found) throw new Error('No transaction list in the response.');
+        return processTransactionResponse(data, startDateTime, endDateTime, onProgress);
+    };
 
     try {
         const requestBody = {
@@ -621,18 +637,19 @@ async function fetchRecentTransactions(startDate, endDate, onProgress, signal) {
                     throw new Error(`API request failed after token refresh: ${retryResponse.status}`);
                 }
 
-                const retryData = await retryResponse.json();
-                return processTransactionResponse(retryData, startDateTime, endDateTime, onProgress);
+                return parse(await retryResponse.json());
             }
 
             throw new Error(`API request failed: ${response.status} ${response.statusText}`);
         }
 
-        const data = await response.json();
-        return processTransactionResponse(data, startDateTime, endDateTime, onProgress);
+        return parse(await response.json());
 
     } catch (error) {
         console.error('[API] Error fetching recent transactions:', error);
+        if (throwOnError) {
+            throw new Error('Credit Karma did not return your transactions. Try again.');
+        }
         return []; // Return empty to allow fallback or history fetch
     }
 }
@@ -663,7 +680,7 @@ async function fetchHistoricalTransactions(startDate, endDate, onProgress, signa
     // But we need to paginate through them to get the cursor for the older data
 
     while (hasNextPage) {
-        if (stopScrolling) {
+        if (signal?.aborted) {
             console.log('[API] User requested stop');
             aborted = true;
             break;
@@ -1729,8 +1746,80 @@ async function captureTransactionsInDateRange(startDate, endDate, fetchAccountNa
     return { allTransactions, filteredTransactions };
 }
 
-// Listener for messages from the popup script
+// The BudgetLens bundle for a sync: the same data as an export, returned
+// instead of downloaded. Only the API is used, since the tab may be hidden.
+async function collectSyncBundle(startDate, endDate, signal) {
+    // The end of the local day; a bare date would be read as UTC midnight.
+    const transactions = await fetchTransactionsViaAPI(
+        startDate, `${endDate}T23:59:59`, () => {}, signal, { strict: true });
+    const optional = async (promise, fallback) => {
+        try {
+            return await promise;
+        } catch (error) {
+            console.warn('[Sync] Skipping unavailable wealth data:', error);
+            return fallback;
+        }
+    };
+    const [netWorthHistory, investmentHistory, current] = await Promise.all([
+        optional(fetchGraphHistory('netWorth', startDate, endDate, signal), []),
+        optional(fetchGraphHistory('investments', startDate, endDate, signal), []),
+        optional(fetchCurrentWealthSnapshots(signal, new Date()), {
+            breakdownRows: [],
+            accountRows: []
+        })
+    ]);
+    // A cancelled collection stops early, so what it has is incomplete.
+    if (signal?.aborted) throw new Error('The sync was cancelled.');
+    return buildBudgetLensBundle({
+        startDate,
+        endDate,
+        exportedAt: new Date(),
+        transactions,
+        netWorthHistory,
+        investmentHistory,
+        netWorthBreakdown: current.breakdownRows,
+        wealthAccounts: current.accountRows
+    });
+}
+
+// A real request, because an expired session can leave the token cookie behind.
+async function checkSignIn() {
+    cachedAccessToken = null;
+    try {
+        await fetchPersistedQuery(
+            'getNetworthPage',
+            CONFIG.NET_WORTH_HASH,
+            { input: { queryStringParameters: '' } }
+        );
+        return { status: 'ok' };
+    } catch (error) {
+        const signedOut = /access token|logged in|\b40[13]\b/i.test(error.message);
+        return { status: signedOut ? 'signedOut' : 'error', message: error.message };
+    }
+}
+
+// Its own controller: the popup's Stop button has no say over a sync.
+let syncCollection = null;
+
+// Listener for messages from the popup script and the background worker
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'checkSignIn') {
+        checkSignIn().then(sendResponse);
+        return true;
+    }
+    if (request.action === 'buildBudgetLensBundle') {
+        syncCollection = new AbortController();
+        collectSyncBundle(request.startDate, request.endDate, syncCollection.signal).then(
+            bundle => sendResponse({ status: 'ok', bundle }),
+            error => sendResponse({ status: 'error', message: error.message })
+        );
+        return true;
+    }
+    if (request.action === 'cancelBudgetLensBundle') {
+        syncCollection?.abort();
+        sendResponse({ status: 'ok' });
+        return false;
+    }
     if (request.action === 'debugDumpRaw') {
         const indicator = document.createElement('div');
         indicator.style.cssText = 'position:fixed;top:10px;left:20px;padding:10px 20px;background:rgba(0,0,0,0.8);color:white;border-radius:5px;z-index:9999;font-size:14px;';
