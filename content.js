@@ -1748,10 +1748,10 @@ async function captureTransactionsInDateRange(startDate, endDate, fetchAccountNa
 
 // The BudgetLens bundle for a sync: the same data as an export, returned
 // instead of downloaded. Only the API is used, since the tab may be hidden.
-async function collectSyncBundle(startDate, endDate) {
+async function collectSyncBundle(startDate, endDate, signal) {
     // The end of the local day; a bare date would be read as UTC midnight.
     const transactions = await fetchTransactionsViaAPI(
-        startDate, `${endDate}T23:59:59`, () => {}, undefined, { strict: true });
+        startDate, `${endDate}T23:59:59`, () => {}, signal, { strict: true });
     const optional = async (promise, fallback) => {
         try {
             return await promise;
@@ -1761,13 +1761,15 @@ async function collectSyncBundle(startDate, endDate) {
         }
     };
     const [netWorthHistory, investmentHistory, current] = await Promise.all([
-        optional(fetchGraphHistory('netWorth', startDate, endDate), []),
-        optional(fetchGraphHistory('investments', startDate, endDate), []),
-        optional(fetchCurrentWealthSnapshots(undefined, new Date()), {
+        optional(fetchGraphHistory('netWorth', startDate, endDate, signal), []),
+        optional(fetchGraphHistory('investments', startDate, endDate, signal), []),
+        optional(fetchCurrentWealthSnapshots(signal, new Date()), {
             breakdownRows: [],
             accountRows: []
         })
     ]);
+    // A cancelled collection stops early, so what it has is incomplete.
+    if (signal?.aborted) throw new Error('The sync was cancelled.');
     return buildBudgetLensBundle({
         startDate,
         endDate,
@@ -1796,6 +1798,9 @@ async function checkSignIn() {
     }
 }
 
+// Its own controller: the popup's Stop button has no say over a sync.
+let syncCollection = null;
+
 // Listener for messages from the popup script and the background worker
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === 'checkSignIn') {
@@ -1803,11 +1808,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
     if (request.action === 'buildBudgetLensBundle') {
-        collectSyncBundle(request.startDate, request.endDate).then(
+        syncCollection = new AbortController();
+        collectSyncBundle(request.startDate, request.endDate, syncCollection.signal).then(
             bundle => sendResponse({ status: 'ok', bundle }),
             error => sendResponse({ status: 'error', message: error.message })
         );
         return true;
+    }
+    if (request.action === 'cancelBudgetLensBundle') {
+        syncCollection?.abort();
+        sendResponse({ status: 'ok' });
+        return false;
     }
     if (request.action === 'debugDumpRaw') {
         const indicator = document.createElement('div');

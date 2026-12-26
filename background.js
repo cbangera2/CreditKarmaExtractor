@@ -191,6 +191,10 @@ async function sync({ startDate, endDate }, budgetLensTab) {
             throw new Error(response?.message || 'Credit Karma did not answer. Try again.');
         }
         return response.bundle;
+    } catch (error) {
+        // Stop a collection still running in a tab that stays open.
+        chrome.tabs.sendMessage(tab.id, { action: 'cancelBudgetLensBundle' })?.catch(() => {});
+        throw error;
     } finally {
         // Already being gone is fine.
         if (opened) await chrome.tabs.remove(tab.id).catch(() => {});
@@ -215,8 +219,10 @@ function queueSync(request, budgetLensTab, authorize) {
 async function allowed(sender) {
     const settings = await chrome.storage.local.get(SETTINGS);
     const origin = new URL(sender.url).origin;
-    if (sender.id !== chrome.runtime.id
-        || !(isBuiltInOrigin(origin) || settings.customOrigins.includes(origin))) {
+    // Chrome access can be revoked while the address is still saved.
+    const added = async () => settings.customOrigins.includes(origin)
+        && await chrome.permissions.contains({ origins: [matchPattern(origin)] });
+    if (sender.id !== chrome.runtime.id || !(isBuiltInOrigin(origin) || await added())) {
         throw new Error('This page may not request your data.');
     }
     return settings;

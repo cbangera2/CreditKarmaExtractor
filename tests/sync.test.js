@@ -15,7 +15,11 @@ function load(chrome, settings = {}, fetch = async () => { throw new Error('offl
                 local: { get: async defaults => ({ ...defaults, ...settings }) },
                 onChanged: event
             },
-            permissions: { onAdded: event, onRemoved: event },
+            permissions: {
+                onAdded: event,
+                onRemoved: event,
+                contains: async () => !settings.revoked
+            },
             action: { setBadgeText: async () => {} },
             ...chrome,
             runtime: {
@@ -56,6 +60,8 @@ test('a self-hosted address is answered only once the user has added it', async 
     const added = load({}, { customOrigins: ['https://budget.example.com:8443'] });
     assert.equal((await added({ type: 'ping' }, url)).ok, true);
     assert.equal((await added({ type: 'ping' }, 'https://budget.example.com/')).ok, false);
+    const revoked = load({}, { customOrigins: ['https://budget.example.com:8443'], revoked: true });
+    assert.equal((await revoked({ type: 'ping' }, url)).ok, false);
 });
 
 test('turning sync off refuses every page without opening Credit Karma', async () => {
@@ -211,8 +217,16 @@ test('a collection that never answers times out and lets the next sync run', asy
         message.action === 'buildBudgetLensBundle' && (builds += 1) === 1
             ? new Promise(() => {})
             : ask(id, message);
+    let cancelled = 0;
+    const reply = chrome.tabs.sendMessage;
+    chrome.tabs.sendMessage = async (id, message) => {
+        if (message.action !== 'cancelBudgetLensBundle') return reply(id, message);
+        cancelled += 1;
+        return { status: 'ok' };
+    };
     const send = load(chrome);
     const [stuck, next] = await Promise.all([send(range, page), send(range, page)]);
+    assert.equal(cancelled, 1);
     assert.match(stuck.error, /too long/);
     assert.equal(next.ok, true);
     assert.equal(chrome.log.filter(([step]) => step === 'remove').length, 2);
@@ -253,4 +267,31 @@ test('a strict fetch rejects an answer with no transaction list', async () => {
     await assert.rejects(run(), /did not return your transactions/);
     body = { data: { prime: { transactionList: { transactions: [] } } } };
     assert.equal((await run()).length, 0);
+});
+
+test('a cancelled collection returns no bundle', async () => {
+    let listener;
+    const context = {
+        chrome: { runtime: { onMessage: { addListener: added => { listener ??= added; } } } },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        AbortController
+    };
+    vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), context);
+    let finish;
+    let given;
+    context.fetchTransactionsViaAPI = (start, end, progress, signal) => {
+        given = signal;
+        return new Promise(resolve => { finish = resolve; });
+    };
+    context.fetchGraphHistory = async () => [];
+    context.fetchCurrentWealthSnapshots = async () => ({ breakdownRows: [], accountRows: [] });
+
+    const response = new Promise(resolve => {
+        listener({ action: 'buildBudgetLensBundle', startDate: '2030-01-01', endDate: '2030-01-08' }, {}, resolve);
+    });
+    listener({ action: 'cancelBudgetLensBundle' }, {}, () => {});
+    assert.equal(given.aborted, true);
+    finish([]);
+    assert.match((await response).message, /cancelled/);
 });
