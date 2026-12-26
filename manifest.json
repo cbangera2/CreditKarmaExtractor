@@ -5,7 +5,8 @@
   "description": "Export transactions, wealth history, and current account balances from Credit Karma.",
   "permissions": [
     "activeTab",
-    "scripting"
+    "scripting",
+    "storage"
   ],
   "action": {
     "default_popup": "popup.html",
@@ -43,5 +44,9 @@
   },
   "host_permissions": [
     "*://www.creditkarma.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ]
 }

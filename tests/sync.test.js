@@ -6,14 +6,21 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
 
-function load(chrome) {
+function load(chrome, settings = {}) {
     let listener;
+    const event = { addListener: () => {} };
     const context = {
         chrome: {
+            storage: {
+                local: { get: async defaults => ({ ...defaults, ...settings }) },
+                onChanged: event
+            },
+            permissions: { onAdded: event, onRemoved: event },
             ...chrome,
             runtime: {
                 id: 'self',
                 getManifest: () => ({ version: '2.3' }),
+                onInstalled: event,
                 onMessage: { addListener: added => { listener = added; } }
             }
         },
@@ -38,6 +45,21 @@ test('only BudgetLens and local pages are answered', async () => {
     for (const url of ['https://example.com/', 'https://budgetlens.cbangera.com.evil.test/']) {
         assert.equal((await send(range, url)).ok, false);
     }
+});
+
+test('a self-hosted address is answered only once the user has added it', async () => {
+    const url = 'https://budget.example.com:8443/imports';
+    assert.equal((await load({})({ type: 'ping' }, url)).ok, false);
+    const added = load({}, { customOrigins: ['https://budget.example.com:8443'] });
+    assert.equal((await added({ type: 'ping' }, url)).ok, true);
+    assert.equal((await added({ type: 'ping' }, 'https://budget.example.com/')).ok, false);
+});
+
+test('turning sync off refuses every page without opening Credit Karma', async () => {
+    const send = load({}, { syncEnabled: false });
+    const answer = await send(range, 'http://localhost:5173/');
+    assert.equal(answer.ok, false);
+    assert.match(answer.error, /turned off/);
 });
 
 function fakeTabs({ states, open = true }) {

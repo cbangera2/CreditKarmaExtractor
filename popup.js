@@ -197,3 +197,76 @@ document.getElementById('export-btn').addEventListener('click', () => {
         exportBtn.disabled = false;
     }
 });
+
+// BudgetLens sync settings, read by background.js.
+(() => {
+    const enabled = document.getElementById('syncEnabledCheckbox');
+    const input = document.getElementById('origin-input');
+    const list = document.getElementById('origin-list');
+    const status = document.getElementById('origin-status');
+    let origins = [];
+    if (!enabled) return;
+
+    const pattern = origin => `${new URL(origin).protocol}//${new URL(origin).hostname}/*`;
+
+    function parseOrigin(value) {
+        const text = value.trim();
+        if (!text) return null;
+        try {
+            const url = new URL(text.includes('://') ? text : `https://${text}`);
+            return ['http:', 'https:'].includes(url.protocol) ? url.origin : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function save(next) {
+        origins = next;
+        chrome.storage.local.set({ customOrigins: next });
+        list.replaceChildren(...next.map(origin => {
+            const item = document.createElement('li');
+            const name = document.createElement('span');
+            name.textContent = origin;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'pill-btn-plain';
+            remove.textContent = 'Remove';
+            remove.addEventListener('click', () => {
+                save(origins.filter(other => other !== origin));
+                if (!origins.some(other => pattern(other) === pattern(origin))) {
+                    chrome.permissions.remove({ origins: [pattern(origin)] });
+                }
+            });
+            item.append(name, remove);
+            return item;
+        }));
+    }
+
+    document.getElementById('add-origin-btn').addEventListener('click', () => {
+        const origin = parseOrigin(input.value);
+        if (!origin) {
+            status.textContent = 'Enter a web address, like https://budget.example.com';
+            return;
+        }
+        // Ask first, while this still counts as a click. Save before the answer,
+        // because Chrome may close the popup to show its prompt.
+        const request = chrome.permissions.request({ origins: [pattern(origin)] });
+        save([...origins.filter(other => other !== origin), origin]);
+        request.then(granted => {
+            if (!granted) save(origins.filter(other => other !== origin));
+            else input.value = '';
+            status.textContent = granted
+                ? 'Added. Reload that BudgetLens tab.'
+                : 'Chrome did not allow that address.';
+        });
+    });
+
+    enabled.addEventListener('change', () => {
+        chrome.storage.local.set({ syncEnabled: enabled.checked });
+    });
+
+    chrome.storage.local.get({ syncEnabled: true, customOrigins: [] }).then(settings => {
+        enabled.checked = settings.syncEnabled;
+        save(settings.customOrigins);
+    });
+})();

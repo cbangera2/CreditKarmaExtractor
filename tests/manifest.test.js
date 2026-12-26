@@ -43,4 +43,6 @@ test('the scraper runs on Credit Karma and only the bridge runs on BudgetLens', 
         }
     ]);
     assert.deepEqual(manifest.host_permissions, ['*://www.creditkarma.com/*']);
+    // Other sites are granted one at a time, from the popup.
+    assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://*/*']);
 });

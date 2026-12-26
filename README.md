@@ -48,8 +48,17 @@ BudgetLens can ask the extension for new data, so there is no file to export:
 1. Reload the extension in `chrome://extensions`, then reload BudgetLens.
 2. In BudgetLens, open **Imports** and choose **Sync**. The dates are filled in from your newest transaction. If Credit Karma has signed you out, its tab opens: sign in and the sync continues on its own. Review the preview before importing.
 
-Only `budgetlens.cbangera.com` and local development addresses can ask. Local
-addresses also need you to confirm each sync.
+Only `budgetlens.cbangera.com`, local development addresses and addresses you
+add yourself can ask. Local and `http:` addresses also need you to confirm each
+sync.
+
+In the extension popup, **Advanced** has:
+
+- **BudgetLens sync**: on by default. Turn it off to refuse every request.
+- **Self-hosted BudgetLens address**: add your own copy's address, accept
+  Chrome's permission prompt, then reload that tab. Chrome matches the whole
+  host, so the bridge loads on every port, but only the exact address you added
+  is answered.
 
 ## Analyze Your Data
 

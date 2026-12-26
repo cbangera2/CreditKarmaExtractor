@@ -3,10 +3,46 @@
 const TRANSACTIONS_URL = 'https://www.creditkarma.com/networth/transactions';
 const CREDIT_KARMA = '*://www.creditkarma.com/*';
 
-function isAllowedOrigin(origin) {
+// Set in the popup under Advanced. A page can never add itself.
+const SETTINGS = { syncEnabled: true, customOrigins: [] };
+const SELF_HOSTED = 'self-hosted-bridge';
+
+function isBuiltInOrigin(origin) {
     return origin === 'https://budgetlens.cbangera.com'
         || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 }
+
+// Match patterns cannot name a port; the exact origin is checked on each request.
+function matchPattern(origin) {
+    const { protocol, hostname } = new URL(origin);
+    return `${protocol}//${hostname}/*`;
+}
+
+/** Runs the bridge on the self-hosted addresses the user has allowed. */
+async function registerBridges() {
+    const { customOrigins } = await chrome.storage.local.get(SETTINGS);
+    const matches = [];
+    for (const pattern of new Set(customOrigins.map(matchPattern))) {
+        if (await chrome.permissions.contains({ origins: [pattern] })) matches.push(pattern);
+    }
+    await chrome.scripting.unregisterContentScripts({ ids: [SELF_HOSTED] }).catch(() => {});
+    if (matches.length) {
+        await chrome.scripting.registerContentScripts([
+            { id: SELF_HOSTED, js: ['bridge.js'], matches }
+        ]);
+    }
+}
+
+// One at a time: adding an address changes both storage and permissions.
+let registering = Promise.resolve();
+function refreshBridges() {
+    registering = registering.then(registerBridges).catch(error => console.error(error));
+}
+
+chrome.runtime.onInstalled.addListener(refreshBridges);
+chrome.storage.onChanged.addListener(refreshBridges);
+chrome.permissions.onAdded.addListener(refreshBridges);
+chrome.permissions.onRemoved.addListener(refreshBridges);
 
 function isDate(value) {
     return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -85,18 +121,26 @@ async function sync({ startDate, endDate }, budgetLensTab) {
     return response.bundle;
 }
 
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action !== 'budgetlensSync') return false;
-    if (sender.id !== chrome.runtime.id || !isAllowedOrigin(new URL(sender.url).origin)) {
-        sendResponse({ ok: false, error: 'This page may not request your data.' });
-        return false;
+async function answer(request, sender) {
+    const { syncEnabled, customOrigins } = await chrome.storage.local.get(SETTINGS);
+    const origin = new URL(sender.url).origin;
+    if (sender.id !== chrome.runtime.id
+        || !(isBuiltInOrigin(origin) || customOrigins.includes(origin))) {
+        throw new Error('This page may not request your data.');
     }
     if (request.type === 'ping') {
-        sendResponse({ ok: true, version: chrome.runtime.getManifest().version });
-        return false;
+        return { ok: true, version: chrome.runtime.getManifest().version };
     }
-    sync(request, sender.tab).then(
-        bundle => sendResponse({ ok: true, bundle }),
+    if (!syncEnabled) {
+        throw new Error('BudgetLens sync is turned off. Turn it on in the extension under Advanced.');
+    }
+    return { ok: true, bundle: await sync(request, sender.tab) };
+}
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action !== 'budgetlensSync') return false;
+    answer(request, sender).then(
+        sendResponse,
         error => sendResponse({ ok: false, error: error.message })
     );
     return true;

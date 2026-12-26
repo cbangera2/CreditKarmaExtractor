@@ -13,9 +13,10 @@
             window.location.origin
         );
 
-        // Any local dev server could ask, so those need a click from the user.
+        // Local servers and unencrypted pages are easy to stand in for, so those need a click from the user.
         // A page cannot answer a confirm() on the user's behalf.
-        const isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+        const isLocal = window.location.protocol === 'http:'
+            || ['localhost', '127.0.0.1'].includes(window.location.hostname);
         if (request.type === 'sync' && isLocal && !window.confirm(
             `Send your Credit Karma data to the page at ${window.location.origin}?`
         )) {

@@ -119,6 +119,26 @@
                     <span class="slider"></span>
                 </span>
             </label>
+            <label class="toggle-row" title="Lets BudgetLens request your data with its Sync button.">
+                <span>
+                    <strong>BudgetLens sync</strong>
+                    <small>Sync button on BudgetLens pages</small>
+                </span>
+                <span class="toggle-switch">
+                    <input type="checkbox" id="syncEnabledCheckbox" checked>
+                    <span class="slider"></span>
+                </span>
+            </label>
+            <div class="self-hosted">
+                <label for="origin-input">Self-hosted BudgetLens address</label>
+                <div class="origin-row">
+                    <input type="url" id="origin-input" placeholder="https://budget.example.com">
+                    <button type="button" id="add-origin-btn" class="pill-btn-plain">Add</button>
+                </div>
+                <small>Only add an address you run. It can request your Credit Karma data.</small>
+                <p id="origin-status" role="status"></p>
+                <ul id="origin-list"></ul>
+            </div>
             <button id="debug-raw-btn" class="secondary-btn"
                 title="Downloads raw GraphQL responses for troubleshooting.">
                 Export Raw Debug Data
