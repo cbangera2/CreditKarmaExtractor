@@ -41,6 +41,17 @@ The **Credit Karma Data Extractor** exports transaction history, net worth histo
    - Click **Export Selected Data**.
    - Watch the progress indicator and wait for your CSV files!
 
+## Sync from BudgetLens
+
+BudgetLens can ask the extension for new data, so there is no file to export:
+
+1. Reload the extension in `chrome://extensions`, then reload BudgetLens.
+2. Sign in to Credit Karma in the same browser.
+3. In BudgetLens, open **Imports** and choose **Sync**. The dates are filled in from your newest transaction. Review the preview before importing.
+
+Only `budgetlens.cbangera.com` and local development addresses can ask. Local
+addresses also need you to confirm each sync.
+
 ## Analyze Your Data
 
 Once you have your CSVs, you can use them with:
@@ -50,6 +61,9 @@ Once you have your CSVs, you can use them with:
 3. Any spreadsheet software (Excel, Google Sheets, Numbers).
 
 ## Changelog
+
+### Version 2.3 (December 2026)
+- BudgetLens can request new data directly, without a file export.
 
 ### Version 2.2 (July 2026)
 - Added a one-file, versioned BudgetLens JSON bundle containing transactions and all supported wealth data.

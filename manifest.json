@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Credit Karma Data Exporter",
-  "version": "2.2",
+  "version": "2.3",
   "description": "Export transactions, wealth history, and current account balances from Credit Karma.",
   "permissions": [
     "activeTab",
@@ -23,6 +23,16 @@
       "js": [
         "content.js"
       ]
+    },
+    {
+      "matches": [
+        "https://budgetlens.cbangera.com/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "bridge.js"
+      ]
     }
   ],
   "background": {
@@ -30,5 +40,8 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
-  }
+  },
+  "host_permissions": [
+    "*://www.creditkarma.com/*"
+  ]
 }

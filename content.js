@@ -1729,8 +1729,48 @@ async function captureTransactionsInDateRange(startDate, endDate, fetchAccountNa
     return { allTransactions, filteredTransactions };
 }
 
-// Listener for messages from the popup script
+// The BudgetLens bundle for a sync: the same data as an export, returned
+// instead of downloaded. Only the API is used, since the tab may be hidden.
+async function collectSyncBundle(startDate, endDate) {
+    // The end of the local day; a bare date would be read as UTC midnight.
+    const transactions = await fetchTransactionsViaAPI(startDate, `${endDate}T23:59:59`, () => {});
+    const optional = async (promise, fallback) => {
+        try {
+            return await promise;
+        } catch (error) {
+            console.warn('[Sync] Skipping unavailable wealth data:', error);
+            return fallback;
+        }
+    };
+    const [netWorthHistory, investmentHistory, current] = await Promise.all([
+        optional(fetchGraphHistory('netWorth', startDate, endDate), []),
+        optional(fetchGraphHistory('investments', startDate, endDate), []),
+        optional(fetchCurrentWealthSnapshots(undefined, new Date()), {
+            breakdownRows: [],
+            accountRows: []
+        })
+    ]);
+    return buildBudgetLensBundle({
+        startDate,
+        endDate,
+        exportedAt: new Date(),
+        transactions,
+        netWorthHistory,
+        investmentHistory,
+        netWorthBreakdown: current.breakdownRows,
+        wealthAccounts: current.accountRows
+    });
+}
+
+// Listener for messages from the popup script and the background worker
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'buildBudgetLensBundle') {
+        collectSyncBundle(request.startDate, request.endDate).then(
+            bundle => sendResponse({ status: 'ok', bundle }),
+            error => sendResponse({ status: 'error', message: error.message })
+        );
+        return true;
+    }
     if (request.action === 'debugDumpRaw') {
         const indicator = document.createElement('div');
         indicator.style.cssText = 'position:fixed;top:10px;left:20px;padding:10px 20px;background:rgba(0,0,0,0.8);color:white;border-radius:5px;z-index:9999;font-size:14px;';

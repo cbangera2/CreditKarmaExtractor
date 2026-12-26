@@ -10,6 +10,7 @@ Thanks for helping improve Credit Karma Data Extractor.
 
    ```sh
    node --check background.js
+   node --check bridge.js
    node --check content.js
    node --check popup.js
    node --test
