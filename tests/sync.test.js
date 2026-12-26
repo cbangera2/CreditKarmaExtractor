@@ -67,3 +67,29 @@ test('failures and bad dates are reported', async () => {
     assert.match((await send(range, page)).error, /signed in/);
     assert.match((await send({ ...range, startDate: '2031-01-01' }, page)).error, /date range/);
 });
+
+test('the sync bundle covers the whole last day and survives missing wealth data', async () => {
+    const content = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8');
+    const context = {
+        chrome: { runtime: { onMessage: { addListener() {} } } },
+        console: { ...console, warn() {} },
+        setTimeout,
+        clearTimeout
+    };
+    vm.createContext(context);
+    vm.runInContext(content, context);
+    let asked;
+    context.fetchTransactionsViaAPI = async (start, end) => {
+        asked = [start, end];
+        return [{ date: '2030-01-08', description: 'Coffee', amount: -3 }];
+    };
+    context.fetchGraphHistory = async () => { throw new Error('unavailable'); };
+    context.fetchCurrentWealthSnapshots = async () => { throw new Error('unavailable'); };
+
+    const bundle = await context.collectSyncBundle('2030-01-01', '2030-01-08');
+
+    assert.deepEqual(asked, ['2030-01-01', '2030-01-08T23:59:59']);
+    assert.equal(bundle.transactions[0].description, 'Coffee');
+    assert.equal(bundle.netWorthHistory.length, 0);
+    assert.equal(bundle.wealthAccounts.length, 0);
+});

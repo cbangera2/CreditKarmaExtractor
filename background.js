@@ -58,7 +58,7 @@ async function sync({ startDate, endDate }) {
     if (response?.status !== 'ok') {
         // Leave the tab open so the user can sign in there.
         throw new Error(
-            `${response?.message || 'Credit Karma did not answer.'} ` +
+            `${(response?.message || 'Credit Karma did not answer').replace(/\.$/, '')}. ` +
             'Check that you are signed in to Credit Karma, then try again.'
         );
     }
