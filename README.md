@@ -41,6 +41,13 @@ The **Credit Karma Data Extractor** exports transaction history, net worth histo
    - Click **Export Selected Data**.
    - Watch the progress indicator and wait for your CSV files!
 
+## Updating
+
+The popup says when a newer release is out (it asks GitHub at most once a day,
+and marks the icon **new**). Run `git pull` in the extension's folder, or
+download the release over it, then open the popup and choose **Reload
+extension**. Chrome cannot download updates for an unpacked extension.
+
 ## Sync from BudgetLens
 
 BudgetLens can ask the extension for new data, so there is no file to export:

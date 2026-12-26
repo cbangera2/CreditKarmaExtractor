@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
 
-function load(chrome, settings = {}) {
+function load(chrome, settings = {}, fetch = async () => { throw new Error('offline'); }) {
     let listener;
     const event = { addListener: () => {} };
     const context = {
@@ -16,15 +16,18 @@ function load(chrome, settings = {}) {
                 onChanged: event
             },
             permissions: { onAdded: event, onRemoved: event },
+            action: { setBadgeText: async () => {} },
             ...chrome,
             runtime: {
                 id: 'self',
                 getManifest: () => ({ version: '2.3' }),
                 onInstalled: event,
+                onStartup: event,
                 onMessage: { addListener: added => { listener = added; } }
             }
         },
         URL,
+        fetch,
         // Polling waits are instant in tests.
         setTimeout: run => setTimeout(run, 0),
         clearTimeout
@@ -60,6 +63,18 @@ test('turning sync off refuses every page without opening Credit Karma', async (
     const answer = await send(range, 'http://localhost:5173/');
     assert.equal(answer.ok, false);
     assert.match(answer.error, /turned off/);
+});
+
+test('a newer release is reported, and an unreachable GitHub is not an error', async () => {
+    const released = tag => async () => ({ ok: true, json: async () => ({ tag_name: tag }) });
+    const ask = (fetch) => load(
+        { storage: { local: { get: async d => d, set: async () => {} }, onChanged: { addListener: () => {} } } },
+        {},
+        fetch
+    )({ action: 'availableUpdate' });
+    assert.equal(await ask(released('v2.10')), '2.10');
+    assert.equal(await ask(released('v2.3')), null);
+    assert.equal(await ask(async () => { throw new Error('offline'); }), null);
 });
 
 function fakeTabs({ states, open = true }) {

@@ -270,3 +270,27 @@ document.getElementById('export-btn').addEventListener('click', () => {
         save(settings.customOrigins);
     });
 })();
+
+// Says when this copy is out of date.
+(async () => {
+    const banner = document.getElementById('update-banner');
+    if (!banner) return;
+    const show = (message, control) => {
+        document.getElementById('update-message').textContent = message;
+        document.getElementById(control).hidden = false;
+        banner.hidden = false;
+    };
+
+    // Files on disk are newer than what Chrome is running, for example after git pull.
+    const onDisk = await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json();
+    if (onDisk.version !== chrome.runtime.getManifest().version) {
+        document.getElementById('reload-btn').addEventListener('click', () => chrome.runtime.reload());
+        show(`Version ${onDisk.version} is downloaded.`, 'reload-btn');
+        return;
+    }
+
+    const newer = await chrome.runtime.sendMessage({ action: 'availableUpdate' });
+    if (newer) {
+        show(`Version ${newer} is out. Run git pull (or download it), then open this again.`, 'release-link');
+    }
+})();

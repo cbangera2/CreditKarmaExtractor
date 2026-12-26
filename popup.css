@@ -427,3 +427,5 @@ footer {
 }
 .origin-row input { flex: 1; min-width: 0; }
 .pill-btn-plain { cursor: pointer; }
+
+.update-banner:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-color: var(--primary); }

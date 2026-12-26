@@ -40,9 +40,50 @@ function refreshBridges() {
 }
 
 chrome.runtime.onInstalled.addListener(refreshBridges);
-chrome.storage.onChanged.addListener(refreshBridges);
+chrome.storage.onChanged.addListener(changes => {
+    if (changes.customOrigins) refreshBridges();
+});
 chrome.permissions.onAdded.addListener(refreshBridges);
 chrome.permissions.onRemoved.addListener(refreshBridges);
+
+// Asks GitHub which release is newest, at most once a day.
+const LATEST_RELEASE = 'https://api.github.com/repos/cbangera2/CreditKarmaExtractor/releases/latest';
+const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+
+function isNewer(candidate, current) {
+    const parts = version => version.replace(/^v/, '').split('.').map(Number);
+    const [a, b] = [parts(candidate), parts(current)];
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+        const difference = (a[i] || 0) - (b[i] || 0);
+        if (difference !== 0) return difference > 0;
+    }
+    return false;
+}
+
+async function latestRelease() {
+    const { release } = await chrome.storage.local.get({ release: null });
+    if (release && Date.now() - release.checkedAt < CHECK_EVERY_MS) return release.version;
+    try {
+        const response = await fetch(LATEST_RELEASE);
+        if (!response.ok) return release?.version ?? null;
+        const version = String((await response.json()).tag_name).replace(/^v/, '');
+        await chrome.storage.local.set({ release: { version, checkedAt: Date.now() } });
+        return version;
+    } catch {
+        return release?.version ?? null;
+    }
+}
+
+/** The newer release's version, or null when this one is current. Marks the icon too. */
+async function availableUpdate() {
+    const latest = await latestRelease();
+    const newer = latest && isNewer(latest, chrome.runtime.getManifest().version) ? latest : null;
+    await chrome.action.setBadgeText({ text: newer ? 'new' : '' });
+    return newer;
+}
+
+chrome.runtime.onStartup.addListener(availableUpdate);
+chrome.runtime.onInstalled.addListener(availableUpdate);
 
 function isDate(value) {
     return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -138,6 +179,10 @@ async function answer(request, sender) {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'availableUpdate') {
+        availableUpdate().then(sendResponse);
+        return true;
+    }
     if (request.action !== 'budgetlensSync') return false;
     answer(request, sender).then(
         sendResponse,
