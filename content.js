@@ -1762,8 +1762,28 @@ async function collectSyncBundle(startDate, endDate) {
     });
 }
 
+// A real request, because an expired session can leave the token cookie behind.
+async function checkSignIn() {
+    cachedAccessToken = null;
+    try {
+        await fetchPersistedQuery(
+            'getNetworthPage',
+            CONFIG.NET_WORTH_HASH,
+            { input: { queryStringParameters: '' } }
+        );
+        return { status: 'ok' };
+    } catch (error) {
+        const signedOut = /access token|logged in|\b40[13]\b/i.test(error.message);
+        return { status: signedOut ? 'signedOut' : 'error', message: error.message };
+    }
+}
+
 // Listener for messages from the popup script and the background worker
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'checkSignIn') {
+        checkSignIn().then(sendResponse);
+        return true;
+    }
     if (request.action === 'buildBudgetLensBundle') {
         collectSyncBundle(request.startDate, request.endDate).then(
             bundle => sendResponse({ status: 'ok', bundle }),

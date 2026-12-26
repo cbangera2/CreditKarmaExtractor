@@ -46,8 +46,7 @@ The **Credit Karma Data Extractor** exports transaction history, net worth histo
 BudgetLens can ask the extension for new data, so there is no file to export:
 
 1. Reload the extension in `chrome://extensions`, then reload BudgetLens.
-2. Sign in to Credit Karma in the same browser.
-3. In BudgetLens, open **Imports** and choose **Sync**. The dates are filled in from your newest transaction. Review the preview before importing.
+2. In BudgetLens, open **Imports** and choose **Sync**. The dates are filled in from your newest transaction. If Credit Karma has signed you out, its tab opens: sign in and the sync continues on its own. Review the preview before importing.
 
 Only `budgetlens.cbangera.com` and local development addresses can ask. Local
 addresses also need you to confirm each sync.

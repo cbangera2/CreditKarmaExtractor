@@ -18,7 +18,8 @@ function load(chrome) {
             }
         },
         URL,
-        setTimeout,
+        // Polling waits are instant in tests.
+        setTimeout: run => setTimeout(run, 0),
         clearTimeout
     };
     vm.createContext(context);
@@ -39,32 +40,55 @@ test('only BudgetLens and local pages are answered', async () => {
     }
 });
 
-test('a sync returns the bundle from an open Credit Karma tab and leaves it open', async () => {
-    const asked = [];
-    const send = load({
+function fakeTabs({ states, open = true }) {
+    const log = [];
+    return {
+        log,
         tabs: {
-            query: async () => [{ id: 7 }],
-            sendMessage: async (tabId, message) => {
-                asked.push([tabId, message.action, message.startDate]);
+            query: async () => (open ? [{ id: 7, windowId: 1 }] : []),
+            create: async options => {
+                log.push(['create', options.active]);
+                return { id: 9, windowId: 1 };
+            },
+            get: async id => ({ id }),
+            update: async (id, changes) => { log.push(['show', id, Boolean(changes.url)]); },
+            sendMessage: async (id, message) => {
+                if (message.action === 'checkSignIn') return states.shift() || { status: 'ok' };
+                log.push(['build', id, message.startDate]);
                 return { status: 'ok', bundle: { format: 'budgetlens' } };
             },
-            remove: async () => assert.fail('the user opened this tab')
-        }
-    });
-    const response = await send(range, 'http://127.0.0.1:4173/imports');
+            remove: async id => { log.push(['remove', id]); }
+        },
+        windows: { update: async () => {} }
+    };
+}
+
+const page = 'http://127.0.0.1:4173/imports';
+
+test('a signed-in open tab is used as it is', async () => {
+    const chrome = fakeTabs({ states: [] });
+    const response = await load(chrome)(range, page);
     assert.equal(response.bundle.format, 'budgetlens');
-    assert.deepEqual(asked, [[7, 'buildBudgetLensBundle', '2030-01-01']]);
+    assert.deepEqual(chrome.log, [['build', 7, '2030-01-01']]);
+});
+
+test('a signed-out user is shown Credit Karma once and the sync then finishes', async () => {
+    const signedOut = { status: 'signedOut' };
+    const chrome = fakeTabs({ states: [signedOut, signedOut, signedOut], open: false });
+    const response = await load(chrome)(range, page);
+    assert.equal(response.ok, true);
+    assert.deepEqual(chrome.log, [
+        ['create', false],
+        ['show', 9, true],
+        ['build', 9, '2030-01-01'],
+        ['remove', 9]
+    ]);
 });
 
 test('failures and bad dates are reported', async () => {
-    const send = load({
-        tabs: {
-            query: async () => [{ id: 7 }],
-            sendMessage: async () => ({ status: 'error', message: 'No access token.' })
-        }
-    });
-    const page = 'http://localhost/';
-    assert.match((await send(range, page)).error, /signed in/);
+    const chrome = fakeTabs({ states: [{ status: 'error', message: 'Query changed.' }] });
+    const send = load(chrome);
+    assert.match((await send(range, page)).error, /Query changed/);
     assert.match((await send({ ...range, startDate: '2031-01-01' }, page)).error, /date range/);
 });
 
