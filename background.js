@@ -60,18 +60,26 @@ function isNewer(candidate, current) {
     return false;
 }
 
-async function latestRelease() {
+async function checkRelease() {
     const { release } = await chrome.storage.local.get({ release: null });
     if (release && Date.now() - release.checkedAt < CHECK_EVERY_MS) return release.version;
+    // A failed check counts as today's too, and keeps the last known version.
+    let version = release?.version ?? null;
     try {
         const response = await fetch(LATEST_RELEASE);
-        if (!response.ok) return release?.version ?? null;
-        const version = String((await response.json()).tag_name).replace(/^v/, '');
-        await chrome.storage.local.set({ release: { version, checkedAt: Date.now() } });
-        return version;
+        if (response.ok) version = String((await response.json()).tag_name).replace(/^v/, '');
     } catch {
-        return release?.version ?? null;
+        // Offline.
     }
+    await chrome.storage.local.set({ release: { version, checkedAt: Date.now() } });
+    return version;
+}
+
+// Callers that arrive during a check share it.
+let checking = null;
+function latestRelease() {
+    checking ??= checkRelease().finally(() => { checking = null; });
+    return checking;
 }
 
 /** The newer release's version, or null when this one is current. Marks the icon too. */
@@ -96,6 +104,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Chrome stops a service worker that spends five minutes on one request.
 const SIGN_IN_TIMEOUT_MS = 4 * 60 * 1000;
+const COLLECT_TIMEOUT_MS = 4 * 60 * 1000;
 const POLL_MS = 2000;
 const LOAD_ATTEMPTS = 15;
 
@@ -128,10 +137,10 @@ async function show(tab, extra = {}) {
 
 const TIMED_OUT = 'Timed out waiting for the Credit Karma sign-in. Sign in, then sync again.';
 
-async function before(deadline, promise) {
+async function before(deadline, promise, message = TIMED_OUT) {
     let timer;
     const expired = new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(TIMED_OUT)), Math.max(0, deadline - Date.now()));
+        timer = setTimeout(() => reject(new Error(message)), Math.max(0, deadline - Date.now()));
     });
     try {
         return await Promise.race([promise, expired]);
@@ -173,7 +182,11 @@ async function sync({ startDate, endDate }, budgetLensTab) {
     if (askedToSignIn && budgetLensTab) await show(budgetLensTab);
     // A tab still waiting for a sign-in stays open; after that, tidy up either way.
     try {
-        const response = await askTab(tab.id, { action: 'buildBudgetLensBundle', startDate, endDate });
+        const response = await before(
+            Date.now() + COLLECT_TIMEOUT_MS,
+            askTab(tab.id, { action: 'buildBudgetLensBundle', startDate, endDate }),
+            'Credit Karma took too long to answer. Try a shorter date range.'
+        );
         if (response?.status !== 'ok') {
             throw new Error(response?.message || 'Credit Karma did not answer. Try again.');
         }
@@ -186,29 +199,46 @@ async function sync({ startDate, endDate }, budgetLensTab) {
 
 // One sync at a time, so one cannot close the tab another is reading.
 let syncing = Promise.resolve();
-function queueSync(request, budgetLensTab) {
-    const result = syncing.then(() => sync(request, budgetLensTab));
+function queueSync(request, budgetLensTab, authorize) {
+    // The settings can change while a request waits or collects.
+    const result = syncing.then(async () => {
+        await authorize();
+        const bundle = await sync(request, budgetLensTab);
+        await authorize();
+        return bundle;
+    });
     syncing = result.catch(() => {});
     return result;
 }
 
-async function answer(request, sender) {
-    const { syncEnabled, customOrigins } = await chrome.storage.local.get(SETTINGS);
+/** Throws unless this page may ask; returns the current settings. */
+async function allowed(sender) {
+    const settings = await chrome.storage.local.get(SETTINGS);
     const origin = new URL(sender.url).origin;
     if (sender.id !== chrome.runtime.id
-        || !(isBuiltInOrigin(origin) || customOrigins.includes(origin))) {
+        || !(isBuiltInOrigin(origin) || settings.customOrigins.includes(origin))) {
         throw new Error('This page may not request your data.');
     }
+    return settings;
+}
+
+async function maySync(sender) {
+    const { syncEnabled } = await allowed(sender);
+    if (!syncEnabled) {
+        throw new Error('BudgetLens sync is turned off. Turn it on in the extension under Advanced.');
+    }
+}
+
+async function answer(request, sender) {
+    await allowed(sender);
     if (request.type === 'ping') {
         return { ok: true, version: chrome.runtime.getManifest().version };
     }
     if (request.type !== 'sync') {
         throw new Error('That request is not supported.');
     }
-    if (!syncEnabled) {
-        throw new Error('BudgetLens sync is turned off. Turn it on in the extension under Advanced.');
-    }
-    return { ok: true, bundle: await queueSync(request, sender.tab) };
+    await maySync(sender);
+    return { ok: true, bundle: await queueSync(request, sender.tab, () => maySync(sender)) };
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {

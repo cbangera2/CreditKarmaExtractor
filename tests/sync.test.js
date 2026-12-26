@@ -188,3 +188,69 @@ test('a failed fetch is an error, but an empty range is not', async () => {
     await assert.rejects(run(false), /did not return your transactions/);
     assert.equal((await run(true)).length, 0);
 });
+
+test('a sync waiting its turn is refused once sync is turned off', async () => {
+    const settings = {};
+    const chrome = fakeTabs({ states: [] });
+    const ask = chrome.tabs.sendMessage;
+    chrome.tabs.sendMessage = async (id, message) => {
+        if (message.action === 'buildBudgetLensBundle') settings.syncEnabled = false;
+        return ask(id, message);
+    };
+    const send = load(chrome, settings);
+    const answers = await Promise.all([send(range, page), send(range, page)]);
+    for (const answer of answers) assert.match(answer.error, /turned off/);
+    assert.equal(chrome.log.filter(([step]) => step === 'build').length, 1);
+});
+
+test('a collection that never answers times out and lets the next sync run', async () => {
+    const chrome = fakeTabs({ states: [], open: false });
+    const ask = chrome.tabs.sendMessage;
+    let builds = 0;
+    chrome.tabs.sendMessage = (id, message) =>
+        message.action === 'buildBudgetLensBundle' && (builds += 1) === 1
+            ? new Promise(() => {})
+            : ask(id, message);
+    const send = load(chrome);
+    const [stuck, next] = await Promise.all([send(range, page), send(range, page)]);
+    assert.match(stuck.error, /too long/);
+    assert.equal(next.ok, true);
+    assert.equal(chrome.log.filter(([step]) => step === 'remove').length, 2);
+});
+
+test('a failed update check is not repeated the same day', async () => {
+    const stored = {};
+    let requests = 0;
+    const send = load(
+        { storage: {
+            local: {
+                get: async defaults => ({ ...defaults, ...stored }),
+                set: async values => { Object.assign(stored, values); }
+            },
+            onChanged: { addListener: () => {} }
+        } },
+        {},
+        async () => { requests += 1; return { ok: false }; }
+    );
+    await Promise.all([send({ action: 'availableUpdate' }), send({ action: 'availableUpdate' })]);
+    await send({ action: 'availableUpdate' });
+    assert.equal(requests, 1);
+});
+
+test('a strict fetch rejects an answer with no transaction list', async () => {
+    let body;
+    const context = {
+        chrome: { runtime: { onMessage: { addListener: () => {} } } },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        fetch: async () => ({ ok: true, json: async () => body })
+    };
+    vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), context);
+    context.getAuthHeaders = async () => ({});
+    context.fetchHistoricalTransactions = async () => ({ transactions: [], completed: false, aborted: false });
+    const run = () => context.fetchTransactionsViaAPI('2030-01-01', '2030-01-08', () => {}, undefined, { strict: true });
+    body = { data: { prime: {} } };
+    await assert.rejects(run(), /did not return your transactions/);
+    body = { data: { prime: { transactionList: { transactions: [] } } } };
+    assert.equal((await run()).length, 0);
+});

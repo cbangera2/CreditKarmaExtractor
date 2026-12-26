@@ -573,6 +573,19 @@ async function fetchRecentTransactions(startDate, endDate, onProgress, signal, t
         onProgress('Fetching all recent transactions...');
     }
 
+    // A strict caller cannot take an unrecognised answer for an empty range.
+    const parse = data => {
+        const prime = data.data?.prime;
+        const found = [
+            prime?.transactionsHub?.transactionPage?.transactions,
+            prime?.transactionList?.transactions,
+            prime?.transactionList,
+            data.data?.transactions
+        ].some(Array.isArray);
+        if (throwOnError && !found) throw new Error('No transaction list in the response.');
+        return processTransactionResponse(data, startDateTime, endDateTime, onProgress);
+    };
+
     try {
         const requestBody = {
             extensions: {
@@ -624,15 +637,13 @@ async function fetchRecentTransactions(startDate, endDate, onProgress, signal, t
                     throw new Error(`API request failed after token refresh: ${retryResponse.status}`);
                 }
 
-                const retryData = await retryResponse.json();
-                return processTransactionResponse(retryData, startDateTime, endDateTime, onProgress);
+                return parse(await retryResponse.json());
             }
 
             throw new Error(`API request failed: ${response.status} ${response.statusText}`);
         }
 
-        const data = await response.json();
-        return processTransactionResponse(data, startDateTime, endDateTime, onProgress);
+        return parse(await response.json());
 
     } catch (error) {
         console.error('[API] Error fetching recent transactions:', error);

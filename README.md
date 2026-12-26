@@ -65,9 +65,10 @@ In the extension popup, **Advanced** has:
 
 - **BudgetLens sync**: on by default. Turn it off to refuse every request.
 - **Self-hosted BudgetLens address**: add your own copy's address, accept
-  Chrome's permission prompt, then reload that tab. Chrome matches the whole
-  host, so the bridge loads on every port, but only the exact address you added
-  is answered.
+  Chrome's permission prompt, then reload that tab. You are trusting the whole
+  origin (scheme, host and port): any page on it can ask for your data, whatever
+  path you typed. Do not add a host you share with other people's pages. Chrome
+  loads the bridge on every port of the host, but only that port is answered.
 
 ## Analyze Your Data
 
