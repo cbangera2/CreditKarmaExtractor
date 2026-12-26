@@ -8,6 +8,8 @@
         const request = event.data;
         if (!request || request.channel !== CHANNEL || request.direction !== 'request') return;
 
+        if (request.type !== 'ping' && request.type !== 'sync') return;
+
         const reply = payload => window.postMessage(
             { ...payload, channel: CHANNEL, direction: 'response', id: request.id },
             window.location.origin

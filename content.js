@@ -525,7 +525,7 @@ function shouldExportCurrentWealth(csvTypes) {
  * So the paginated transactionsHub endpoint is the primary source for the
  * entire date range. GetTransactionsList is only a fallback if hub fails.
  */
-async function fetchTransactionsViaAPI(startDate, endDate, onProgress, signal) {
+async function fetchTransactionsViaAPI(startDate, endDate, onProgress, signal, { strict = false } = {}) {
     console.log('[API] Fetching via transactionsHub (respects user re-categorizations)...');
 
     const endDateTime = new Date(endDate);
@@ -547,13 +547,16 @@ async function fetchTransactionsViaAPI(startDate, endDate, onProgress, signal) {
     const fallbackReason = hubResult.completed ? 'returned no data' : 'did not complete pagination';
     console.warn(`[API] Hub endpoint ${fallbackReason} — falling back to GetTransactionsList (categories may be stale)`);
     if (onProgress) onProgress('Hub endpoint incomplete, using fallback...');
-    return (await fetchRecentTransactions(startDate, endDate, onProgress, signal)) || [];
+    // With no scroll fallback to follow, a strict caller needs to hear about
+    // failure. An empty hub answer that completed is still a real answer.
+    const throwOnError = strict && !hubResult.completed;
+    return (await fetchRecentTransactions(startDate, endDate, onProgress, signal, throwOnError)) || [];
 }
 
 /**
  * Fetch recent transactions using GetTransactionsList 
  */
-async function fetchRecentTransactions(startDate, endDate, onProgress, signal) {
+async function fetchRecentTransactions(startDate, endDate, onProgress, signal, throwOnError = false) {
     console.log('[API] Starting API-based transaction fetch (Recent)');
 
     const headers = await getAuthHeaders();
@@ -633,6 +636,9 @@ async function fetchRecentTransactions(startDate, endDate, onProgress, signal) {
 
     } catch (error) {
         console.error('[API] Error fetching recent transactions:', error);
+        if (throwOnError) {
+            throw new Error('Credit Karma did not return your transactions. Try again.');
+        }
         return []; // Return empty to allow fallback or history fetch
     }
 }
@@ -663,7 +669,7 @@ async function fetchHistoricalTransactions(startDate, endDate, onProgress, signa
     // But we need to paginate through them to get the cursor for the older data
 
     while (hasNextPage) {
-        if (stopScrolling) {
+        if (signal?.aborted) {
             console.log('[API] User requested stop');
             aborted = true;
             break;
@@ -1733,7 +1739,8 @@ async function captureTransactionsInDateRange(startDate, endDate, fetchAccountNa
 // instead of downloaded. Only the API is used, since the tab may be hidden.
 async function collectSyncBundle(startDate, endDate) {
     // The end of the local day; a bare date would be read as UTC midnight.
-    const transactions = await fetchTransactionsViaAPI(startDate, `${endDate}T23:59:59`, () => {});
+    const transactions = await fetchTransactionsViaAPI(
+        startDate, `${endDate}T23:59:59`, () => {}, undefined, { strict: true });
     const optional = async (promise, fallback) => {
         try {
             return await promise;

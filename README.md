@@ -50,10 +50,12 @@ extension**. Chrome cannot download updates for an unpacked extension.
 
 ## Sync from BudgetLens
 
-BudgetLens can ask the extension for new data, so there is no file to export:
+BudgetLens can ask the extension for new data, so there is no file to export.
+The **Sync** button needs a BudgetLens release newer than 1.1.0; until then,
+keep exporting a file from the popup.
 
 1. Reload the extension in `chrome://extensions`, then reload BudgetLens.
-2. In BudgetLens, open **Imports** and choose **Sync**. The dates are filled in from your newest transaction. If Credit Karma has signed you out, its tab opens: sign in and the sync continues on its own. Review the preview before importing.
+2. In BudgetLens, open **Imports** and choose **Sync**. The dates are filled in from your newest transaction. If Credit Karma has signed you out, its tab opens: sign in within four minutes and the sync continues on its own. After that it times out: sign in, then choose **Sync** again. Review the preview before importing.
 
 Only `budgetlens.cbangera.com`, local development addresses and addresses you
 add yourself can ask. Local and `http:` addresses also need you to confirm each

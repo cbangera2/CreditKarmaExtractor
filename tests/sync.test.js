@@ -77,6 +77,23 @@ test('a newer release is reported, and an unreachable GitHub is not an error', a
     assert.equal(await ask(async () => { throw new Error('offline'); }), null);
 });
 
+test('only sync requests read data, and only real dates', async () => {
+    const send = load({});
+    const page = 'http://localhost:5173/';
+    assert.match((await send({ ...range, type: 'export' }, page)).error, /not supported/);
+    assert.match((await send({ ...range, endDate: '2030-02-30' }, page)).error, /date range/);
+});
+
+test('an opened tab is closed when collecting fails', async () => {
+    const chrome = fakeTabs({ states: [], open: false });
+    const ask = chrome.tabs.sendMessage;
+    chrome.tabs.sendMessage = async (id, message) =>
+        message.action === 'checkSignIn' ? ask(id, message) : { status: 'error', message: 'broke' };
+    const answer = await load(chrome)(range, 'http://localhost:5173/');
+    assert.equal(answer.error, 'broke');
+    assert.deepEqual(chrome.log.at(-1), ['remove', 9]);
+});
+
 function fakeTabs({ states, open = true }) {
     const log = [];
     return {
@@ -153,4 +170,21 @@ test('the sync bundle covers the whole last day and survives missing wealth data
     assert.equal(bundle.transactions[0].description, 'Coffee');
     assert.equal(bundle.netWorthHistory.length, 0);
     assert.equal(bundle.wealthAccounts.length, 0);
+});
+
+test('a failed fetch is an error, but an empty range is not', async () => {
+    const context = {
+        chrome: { runtime: { onMessage: { addListener: () => {} } } },
+        console: { log: () => {}, warn: () => {}, error: () => {} },
+        fetch: async () => { throw new Error('offline'); }
+    };
+    vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), context);
+    context.getAuthHeaders = async () => ({});
+    const run = completed => {
+        context.fetchHistoricalTransactions = async () => ({ transactions: [], completed, aborted: false });
+        return context.fetchTransactionsViaAPI('2030-01-01', '2030-01-08', () => {}, undefined, { strict: true });
+    };
+    await assert.rejects(run(false), /did not return your transactions/);
+    assert.equal((await run(true)).length, 0);
 });

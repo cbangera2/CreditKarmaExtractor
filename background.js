@@ -86,7 +86,10 @@ chrome.runtime.onStartup.addListener(availableUpdate);
 chrome.runtime.onInstalled.addListener(availableUpdate);
 
 function isDate(value) {
-    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    // Date parsing rolls 30 February into March, so compare the round trip.
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
 }
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -123,6 +126,20 @@ async function show(tab, extra = {}) {
     if (tab.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
 }
 
+const TIMED_OUT = 'Timed out waiting for the Credit Karma sign-in. Sign in, then sync again.';
+
+async function before(deadline, promise) {
+    let timer;
+    const expired = new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(TIMED_OUT)), Math.max(0, deadline - Date.now()));
+    });
+    try {
+        return await Promise.race([promise, expired]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 /** Resolves once the tab has a working session, showing it if a sign-in is needed. */
 async function signIn(tab) {
     const deadline = Date.now() + SIGN_IN_TIMEOUT_MS;
@@ -133,7 +150,7 @@ async function signIn(tab) {
         await chrome.tabs.get(tab.id).catch(() => {
             throw new Error('The Credit Karma tab was closed before the sync finished.');
         });
-        const state = await askTab(tab.id, { action: 'checkSignIn' });
+        const state = await before(deadline, askTab(tab.id, { action: 'checkSignIn' }));
         if (state?.status === 'ok') return shown;
         if (state?.status === 'error') throw new Error(`Credit Karma: ${state.message}`);
         silent = state ? 0 : silent + 1;
@@ -144,7 +161,7 @@ async function signIn(tab) {
         }
         await pause(POLL_MS);
     }
-    throw new Error('Timed out waiting for the Credit Karma sign-in. Sign in, then sync again.');
+    throw new Error(TIMED_OUT);
 }
 
 async function sync({ startDate, endDate }, budgetLensTab) {
@@ -154,12 +171,25 @@ async function sync({ startDate, endDate }, budgetLensTab) {
     const { tab, opened } = await creditKarmaTab();
     const askedToSignIn = await signIn(tab);
     if (askedToSignIn && budgetLensTab) await show(budgetLensTab);
-    const response = await askTab(tab.id, { action: 'buildBudgetLensBundle', startDate, endDate });
-    if (response?.status !== 'ok') {
-        throw new Error(response?.message || 'Credit Karma did not answer. Try again.');
+    // A tab still waiting for a sign-in stays open; after that, tidy up either way.
+    try {
+        const response = await askTab(tab.id, { action: 'buildBudgetLensBundle', startDate, endDate });
+        if (response?.status !== 'ok') {
+            throw new Error(response?.message || 'Credit Karma did not answer. Try again.');
+        }
+        return response.bundle;
+    } finally {
+        // Already being gone is fine.
+        if (opened) await chrome.tabs.remove(tab.id).catch(() => {});
     }
-    if (opened) await chrome.tabs.remove(tab.id);
-    return response.bundle;
+}
+
+// One sync at a time, so one cannot close the tab another is reading.
+let syncing = Promise.resolve();
+function queueSync(request, budgetLensTab) {
+    const result = syncing.then(() => sync(request, budgetLensTab));
+    syncing = result.catch(() => {});
+    return result;
 }
 
 async function answer(request, sender) {
@@ -172,10 +202,13 @@ async function answer(request, sender) {
     if (request.type === 'ping') {
         return { ok: true, version: chrome.runtime.getManifest().version };
     }
+    if (request.type !== 'sync') {
+        throw new Error('That request is not supported.');
+    }
     if (!syncEnabled) {
         throw new Error('BudgetLens sync is turned off. Turn it on in the extension under Advanced.');
     }
-    return { ok: true, bundle: await sync(request, sender.tab) };
+    return { ok: true, bundle: await queueSync(request, sender.tab) };
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
